@@ -1,0 +1,60 @@
+{
+  "name": "vozlibro",
+  "private": true,
+  "version": "1.0.2",
+  "description": "Convierte libros PDF en audiolibros MP3.",
+  "author": "VozLibro",
+  "main": "electron.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -s first \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "test": "node --test",
+    "preview": "vite preview",
+    "dist:win": "npm run build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "lucide-react": "^1.94.0",
+    "msedge-tts": "^2.1.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "oxlint": "^1.97.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.3",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.vozlibro.desktop",
+    "productName": "VozLibro",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron.cjs",
+      "preload.cjs",
+      "speech-text.cjs",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
