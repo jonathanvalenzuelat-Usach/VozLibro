@@ -1,4 +1,4 @@
-import { type ChangeEvent, type CSSProperties, type DragEvent, useRef, useState } from 'react'
+import { type ChangeEvent, type CSSProperties, type DragEvent, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Check,
@@ -34,8 +34,46 @@ const formatFileSize = (bytes: number) =>
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 
+const AUDIO_STORAGE_KEY = 'vozlibro:last-audiobook'
+
+type SavedAudio = {
+  path: string
+  title: string
+  position: number
+}
+
+const isSavedAudio = (value: unknown): value is SavedAudio =>
+  typeof value === 'object' &&
+  value !== null &&
+  'path' in value &&
+  typeof value.path === 'string' &&
+  'title' in value &&
+  typeof value.title === 'string' &&
+  'position' in value &&
+  typeof value.position === 'number' &&
+  Number.isFinite(value.position) &&
+  value.position >= 0
+
+const restoreSavedAudio = (): { audio: SavedAudio | null; error: string } => {
+  try {
+    const storedAudio = window.localStorage.getItem(AUDIO_STORAGE_KEY)
+    if (!storedAudio) return { audio: null, error: '' }
+    const parsed: unknown = JSON.parse(storedAudio)
+    if (!isSavedAudio(parsed)) throw new Error('Los datos guardados del audiolibro no son válidos.')
+    return { audio: parsed, error: '' }
+  } catch (caught) {
+    return {
+      audio: null,
+      error: caught instanceof Error ? `No se pudo restaurar el audiolibro: ${caught.message}` : 'No se pudo restaurar el audiolibro.',
+    }
+  }
+}
+
 function App() {
   const fileInput = useRef<HTMLInputElement>(null)
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const lastProgressSave = useRef(0)
+  const [restoredAudio] = useState(restoreSavedAudio)
   const [bookName, setBookName] = useState('')
   const [fileSize, setFileSize] = useState(0)
   const [chapters, setChapters] = useState<AudiobookChapter[]>([])
@@ -48,14 +86,50 @@ function App() {
   const [converting, setConverting] = useState(false)
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(restoredAudio.error)
   const [savedPath, setSavedPath] = useState('')
+  const [savedAudio, setSavedAudio] = useState<SavedAudio | null>(restoredAudio.audio)
+  const [audioResource, setAudioResource] = useState<{ path: string; source: string } | null>(null)
   const [isDragging, setIsDragging] = useState(false)
 
   const totalWords = bookWordCount
   const selected = chapters.find((chapter) => chapter.id === selectedChapter)
   const selectedWords = selected?.words ?? totalWords
   const estimatedMinutes = Math.max(1, Math.round(selectedWords / 150))
+
+  const savedAudioPath = savedAudio?.path
+  useEffect(() => {
+    if (!savedAudioPath) return
+    let active = true
+    void window.audiobook.getAudioUrl(savedAudioPath)
+      .then((source) => {
+        if (active) setAudioResource({ path: savedAudioPath, source })
+      })
+      .catch((caught: unknown) => {
+        if (active) setError(caught instanceof Error ? caught.message : 'No se pudo abrir el audiolibro guardado.')
+      })
+    return () => { active = false }
+  }, [savedAudioPath])
+
+  const audioSource = audioResource && audioResource.path === savedAudioPath ? audioResource.source : ''
+  const savePlaybackPosition = (position: number) => {
+    if (!savedAudio) return
+    const updatedAudio = { ...savedAudio, position }
+    try {
+      window.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(updatedAudio))
+      setSavedAudio(updatedAudio)
+    } catch (caught) {
+      setError(caught instanceof Error ? `No se pudo guardar el avance: ${caught.message}` : 'No se pudo guardar el avance.')
+    }
+  }
+
+  const onAudioTimeUpdate = () => {
+    const audio = audioRef.current
+    const now = Date.now()
+    if (!audio || now - lastProgressSave.current < 1000) return
+    lastProgressSave.current = now
+    savePlaybackPosition(audio.currentTime)
+  }
 
   const handleFile = async (file?: File) => {
     if (!file) return
@@ -133,9 +207,18 @@ function App() {
       if (result.canceled) {
         setStatus('')
       } else {
+        if (!result.path) throw new Error('No se recibió la ruta del audiolibro creado.')
         setProgress(100)
         setStatus('Tu audiolibro está listo.')
         setSavedPath(result.path)
+        const title = `${bookName.replace(/\.pdf$/i, '')}${selected ? ` - ${selected.title}` : ''}`
+        const audio = { path: result.path, title, position: 0 }
+        try {
+          window.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(audio))
+          setSavedAudio(audio)
+        } catch (caught) {
+          setError(caught instanceof Error ? `El audio se creó, pero no se pudo guardar su avance: ${caught.message}` : 'El audio se creó, pero no se pudo guardar su avance.')
+        }
       }
     } catch (caught) {
       setStatus('')
@@ -307,6 +390,43 @@ function App() {
             <div className="success-copy"><strong>¡Audiolibro creado!</strong><span>{savedPath}</span></div>
             <button className="button button-small" onClick={() => void window.audiobook.revealFile(savedPath)}><Play size={14} /> Ver archivo</button>
           </div>
+        )}
+
+        {savedAudio && (
+          <section className="audio-player-card" aria-label="Reproductor de audiolibro">
+            <div className="audio-player-heading">
+              <span className="audio-player-icon"><Headphones size={18} /></span>
+              <div className="audio-player-copy">
+                <strong>Reproductor</strong>
+                <span title={savedAudio.title}>{savedAudio.title}</span>
+              </div>
+              <span className="audio-resume-note">Avance guardado automáticamente</span>
+            </div>
+            {audioSource
+              ? <audio
+                  ref={audioRef}
+                  controls
+                  preload="metadata"
+                  src={audioSource}
+                  onLoadedMetadata={(event) => {
+                    const audio = event.currentTarget
+                    if (savedAudio.position > 0 && savedAudio.position < audio.duration) {
+                      audio.currentTime = savedAudio.position
+                    } else if (savedAudio.position > 0) {
+                      audio.currentTime = 0
+                      savePlaybackPosition(0)
+                    }
+                  }}
+                  onTimeUpdate={onAudioTimeUpdate}
+                  onPause={(event) => {
+                    const audio = event.currentTarget
+                    savePlaybackPosition(audio.duration > 0 && audio.currentTime >= audio.duration ? 0 : audio.currentTime)
+                  }}
+                  onEnded={() => savePlaybackPosition(0)}
+                  onError={() => setError('No se pudo reproducir este archivo MP3. Comprueba que todavía exista en tu equipo.')}
+                />
+              : <span className="audio-loading">Abriendo el audiolibro…</span>}
+          </section>
         )}
 
         <div className="privacy-note">

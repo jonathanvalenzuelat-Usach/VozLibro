@@ -1,10 +1,15 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron')
 const { createWriteStream } = require('node:fs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts')
 const { splitSpeechText } = require('./speech-text.cjs')
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'audiobook', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+])
 
 let mainWindow
 
@@ -53,6 +58,15 @@ function escapeXmlText(text) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+}
+
+async function validateAudioPath(filePath) {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== '.mp3') {
+    throw new Error('La ruta del audiolibro no es válida.')
+  }
+  const file = await fs.stat(filePath)
+  if (!file.isFile()) throw new Error('No se encontró el archivo de audio.')
+  return filePath
 }
 
 ipcMain.handle('audiobook:create-mp3', async (event, options) => {
@@ -124,7 +138,17 @@ ipcMain.handle('audiobook:reveal-file', async (_event, filePath) => {
   if (error) throw new Error(`No se pudo abrir la carpeta: ${error}`)
 })
 
+ipcMain.handle('audiobook:get-audio-url', async (_event, filePath) => {
+  await validateAudioPath(filePath)
+  return `audiobook://audio?path=${encodeURIComponent(filePath)}`
+})
+
 app.whenReady().then(() => {
+  protocol.handle('audiobook', async (request) => {
+    const filePath = new URL(request.url).searchParams.get('path')
+    await validateAudioPath(filePath)
+    return net.fetch(pathToFileURL(filePath).href)
+  })
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

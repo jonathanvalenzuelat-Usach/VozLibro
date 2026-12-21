@@ -10,6 +10,7 @@ declare global {
         suggestedName: string
       }): Promise<{ canceled: boolean; path?: string }>
       revealFile(path: string): Promise<void>
+      getAudioUrl(path: string): Promise<string>
       onProgress(callback: (progress: { percent: number; message: string }) => void): () => void
     }
   }
